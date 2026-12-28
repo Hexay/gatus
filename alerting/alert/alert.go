@@ -70,6 +70,15 @@ type Alert struct {
 	// some reason, the alert provider always returns errors when trying to send the resolved notification
 	// (SendOnResolved).
 	Triggered bool `yaml:"-"`
+
+	// UnreachedRecipients are the recipients that the last initial alert or reminder failed to reach while it reached
+	// others. Only they are notified again at the next failed evaluation. See SendToEachRecipient.
+	//
+	// They aren't persisted, so while there are any, the alert must not be persisted as triggered either. Otherwise, a
+	// restart would drop the retry instead of alerting everyone again.
+	//
+	// Excluded from JSON because some providers (i.e. ilert) send the whole alert in their request.
+	UnreachedRecipients []string `yaml:"-" json:"-"`
 }
 
 // ValidateAndSetDefaults validates the alert's configuration and sets the default value of fields that have one

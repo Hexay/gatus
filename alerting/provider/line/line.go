@@ -81,7 +81,7 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	if err != nil {
 		return err
 	}
-	for _, userID := range cfg.UserIDs {
+	return alert.SendToEachRecipient(cfg.UserIDs, resolved, func(userID string) error {
 		body, err := provider.buildRequestBody(ep, alert, result, resolved, userID)
 		if err != nil {
 			return err
@@ -103,8 +103,8 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 			return fmt.Errorf("call to line alert returned status code %d: %s", response.StatusCode, string(body))
 		}
 		response.Body.Close()
-	}
-	return nil
+		return nil
+	})
 }
 
 type Body struct {

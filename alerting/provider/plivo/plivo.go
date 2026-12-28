@@ -100,12 +100,9 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	}
 	message := provider.buildMessage(cfg, ep, alert, result, resolved)
 	// Send individual SMS messages to each recipient
-	for _, to := range cfg.To {
-		if err := provider.sendSMS(cfg, to, message); err != nil {
-			return err
-		}
-	}
-	return nil
+	return alert.SendToEachRecipient(cfg.To, resolved, func(to string) error {
+		return provider.sendSMS(cfg, to, message)
+	})
 }
 
 // sendSMS sends an SMS message to a single recipient

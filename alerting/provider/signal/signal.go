@@ -93,7 +93,7 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	if err != nil {
 		return err
 	}
-	for _, recipient := range cfg.Recipients {
+	return alert.SendToEachRecipient(cfg.Recipients, resolved, func(recipient string) error {
 		body, err := provider.buildRequestBody(cfg, ep, alert, result, resolved, recipient)
 		if err != nil {
 			return err
@@ -114,8 +114,8 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 			return fmt.Errorf("call to signal alert returned status code %d: %s", response.StatusCode, string(body))
 		}
 		response.Body.Close()
-	}
-	return nil
+		return nil
+	})
 }
 
 type Body struct {

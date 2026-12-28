@@ -41,8 +41,10 @@ func handleAlertsToTrigger(ep *endpoint.Endpoint, result *endpoint.Result, alert
 		sendInitialAlert := !endpointAlert.Triggered
 		// Determine if a reminder should be sent
 		sendReminder := endpointAlert.Triggered && endpointAlert.MinimumReminderInterval > 0 && time.Since(lastReminderSent) >= endpointAlert.MinimumReminderInterval
-		// If neither initial alert nor reminder needs to be sent, skip to the next alert
-		if !sendInitialAlert && !sendReminder {
+		// Determine if the last alert must be retried for the recipients it didn't reach. A due reminder goes to everyone instead
+		sendRetry := !sendInitialAlert && !sendReminder && len(endpointAlert.UnreachedRecipients) > 0
+		// If nothing needs to be sent, skip to the next alert
+		if !sendInitialAlert && !sendReminder && !sendRetry {
 			logr.Debugf("[watchdog.handleAlertsToTrigger] Alert for endpoint=%s with description='%s' is not due for triggering or reminding, skipping", ep.Name, endpointAlert.GetDescription())
 			continue
 		}
@@ -53,6 +55,12 @@ func handleAlertsToTrigger(ep *endpoint.Endpoint, result *endpoint.Result, alert
 			alertType := "reminder"
 			if sendInitialAlert {
 				alertType = "initial"
+			} else if sendRetry {
+				alertType = "retry"
+			}
+			unreachedRecipients := endpointAlert.UnreachedRecipients
+			if !sendRetry {
+				endpointAlert.UnreachedRecipients = nil
 			}
 			log.Printf("[watchdog.handleAlertsToTrigger] Sending %s %s alert because alert for endpoint=%s with description='%s' has been TRIGGERED", alertType, endpointAlert.Type, ep.Name, endpointAlert.GetDescription())
 			if os.Getenv("MOCK_ALERT_PROVIDER") == "true" {
@@ -63,15 +71,21 @@ func handleAlertsToTrigger(ep *endpoint.Endpoint, result *endpoint.Result, alert
 				err = alertProvider.Send(ep, endpointAlert, result, false)
 			}
 			if err != nil {
+				// Nobody was reached, so the recipients that were waiting for a retry still are
+				endpointAlert.UnreachedRecipients = unreachedRecipients
 				logr.Errorf("[watchdog.handleAlertsToTrigger] Failed to send an alert for endpoint with key=%s: %s", ep.Key(), err.Error())
 			} else {
 				// Mark initial alert as triggered and update last reminder time
 				if sendInitialAlert {
 					endpointAlert.Triggered = true
 				}
-				ep.LastReminderSent = time.Now()
-				if err := store.Get().UpsertTriggeredEndpointAlert(ep, endpointAlert); err != nil {
-					logr.Errorf("[watchdog.handleAlertsToTrigger] Failed to persist triggered endpoint alert for endpoint with key=%s: %s", ep.Key(), err.Error())
+				if !sendRetry {
+					ep.LastReminderSent = time.Now()
+				}
+				if len(endpointAlert.UnreachedRecipients) == 0 {
+					if err := store.Get().UpsertTriggeredEndpointAlert(ep, endpointAlert); err != nil {
+						logr.Errorf("[watchdog.handleAlertsToTrigger] Failed to persist triggered endpoint alert for endpoint with key=%s: %s", ep.Key(), err.Error())
+					}
 				}
 			}
 		} else {
@@ -84,7 +98,7 @@ func handleAlertsToResolve(ep *endpoint.Endpoint, result *endpoint.Result, alert
 	ep.NumberOfSuccessesInARow++
 	for _, endpointAlert := range ep.Alerts {
 		isStillBelowSuccessThreshold := endpointAlert.SuccessThreshold > ep.NumberOfSuccessesInARow
-		if isStillBelowSuccessThreshold && endpointAlert.IsEnabled() && endpointAlert.Triggered {
+		if isStillBelowSuccessThreshold && endpointAlert.IsEnabled() && endpointAlert.Triggered && len(endpointAlert.UnreachedRecipients) == 0 {
 			// Persist NumberOfSuccessesInARow
 			if err := store.Get().UpsertTriggeredEndpointAlert(ep, endpointAlert); err != nil {
 				logr.Errorf("[watchdog.handleAlertsToResolve] Failed to update triggered endpoint alert for endpoint with key=%s: %s", ep.Key(), err.Error())
@@ -96,6 +110,7 @@ func handleAlertsToResolve(ep *endpoint.Endpoint, result *endpoint.Result, alert
 		// Even if the alert provider returns an error, we still set the alert's Triggered variable to false.
 		// Further explanation can be found on Alert's Triggered field.
 		endpointAlert.Triggered = false
+		endpointAlert.UnreachedRecipients = nil
 		if err := store.Get().DeleteTriggeredEndpointAlert(ep, endpointAlert); err != nil {
 			logr.Errorf("[watchdog.handleAlertsToResolve] Failed to delete persisted triggered endpoint alert for endpoint with key=%s: %s", ep.Key(), err.Error())
 		}
